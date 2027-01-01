@@ -498,3 +498,14 @@ function clean(){
 }
 clean();setInterval(clean,1500);
 })();
+
+/* Clean UI v2: replace technical paragraphs wholesale. */
+(function(){
+function clean(){
+ document.querySelectorAll('.cx-sub').forEach(function(el){if(/database|IndexedDB|static|connector|backend/i.test(el.textContent))el.textContent='CANOPS — Cloud Analytics, Networking, Operations, Performance & Spend. Your saved items appear here.';});
+ document.querySelectorAll('#cx-account-modal p').forEach(function(el){if(/Accounts and data|static website|connector|Firebase|Supabase|salted|hashed/i.test(el.textContent))el.textContent='Your account is saved securely on this device. Email buttons open your mail app with a prefilled message.';});
+ document.querySelectorAll('p').forEach(function(el){if(/Static-site limit|cannot send email|deploy Canop|Firebase|Supabase/i.test(el.textContent)){var code=(el.textContent.match(/\b\d{6}\b/)||[])[0];el.innerHTML=code?('Your reset code is <b style="font-size:22px">'+code+'</b> (valid 15 minutes).'):'Your reset code is ready.';}});
+ document.querySelectorAll('h2').forEach(function(el){el.textContent=el.textContent.replace(/Live Database Workspace/g,'Workspace');});
+}
+clean();setInterval(clean,1200);
+})();
