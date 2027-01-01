@@ -102,3 +102,6 @@ document.querySelectorAll('#navLinks a').forEach(function(a){a.addEventListener(
 /* Portfolio clean: remove database workspace + visitor messages/check-in form (portfolio only). Share icons stay. */
 (function(){function clean(){var ws=document.getElementById('canops-workspace');if(ws)ws.remove();var db=document.getElementById('contact-db');if(db)db.remove();}clean();var tries=0;var iv=setInterval(function(){tries++;clean();if(tries>40)clearInterval(iv);},250);})();
 </script>
+
+<script>/* Remove old FinOps dashboard project from portfolio */(function(){document.querySelectorAll('.card').forEach(function(c){if(/Canops FinOps Dashboard/.test(c.textContent))c.remove();});})();</script>
+</script>
