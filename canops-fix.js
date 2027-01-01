@@ -170,3 +170,82 @@ if(SITE==='converter'){
 }
 dbAll(SITE).then(function(r){if(!r.length&&!localStorage.getItem('cx-seeded-'+SITE)){localStorage.setItem('cx-seeded-'+SITE,'1');return seed();}}).then(refresh).then(refreshVisits).catch(function(e){status('Database error: '+e.message);});
 })();
+
+/* Share bar + dead-button repair for all CANOPS pages */
+(function(){
+'use strict';
+if(document.getElementById('cx-sharebar'))return;
+var pageUrl=location.href.split('#')[0];
+var pageTitle=document.title||'CANOPS';
+var shareText=pageTitle+' — '+pageUrl;
+var css=document.createElement('style');
+css.textContent='#cx-sharebar{position:fixed;left:12px;bottom:12px;z-index:99999;display:flex;gap:8px;align-items:center;background:rgba(11,18,32,.94);border:1px solid #2b3a5f;border-radius:999px;padding:8px 10px;box-shadow:0 8px 28px rgba(0,0,0,.35);font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif}'
++'#cx-sharebar .cx-share-label{color:#eef2ff;font-size:13px;font-weight:700;padding:0 2px}'
++'.cx-share-btn{width:44px;height:44px;min-height:44px;border-radius:50%;display:inline-flex;align-items:center;justify-content:center;color:#fff!important;text-decoration:none;border:0;cursor:pointer;font-size:20px;font-weight:800;line-height:1;flex:0 0 auto}'
++'.cx-share-btn:focus-visible,button:focus-visible,a:focus-visible{outline:3px solid #7dd3fc;outline-offset:2px}'
++'.cx-wa{background:#25d366}.cx-fb{background:#1877f2;font-family:Georgia,serif;font-size:26px}.cx-ig{background:linear-gradient(45deg,#feda75,#fa7e1e,#d62976,#962fbf,#4f5bd5)}.cx-copy{background:#334155}.cx-native{background:#2563eb}'
++'#cx-toast{position:fixed;left:50%;bottom:76px;transform:translateX(-50%);z-index:100000;background:#0b1220;color:#fff;border:1px solid #2b3a5f;border-radius:12px;padding:12px 16px;font-family:system-ui,sans-serif;font-size:14px;max-width:calc(100vw - 32px);text-align:center;display:none;box-shadow:0 8px 28px rgba(0,0,0,.4)}'
++'button{cursor:pointer}button:disabled{cursor:not-allowed}'
++'@media(max-width:480px){#cx-sharebar{left:8px;bottom:8px;padding:6px 8px;gap:6px}#cx-sharebar .cx-share-label{display:none}.cx-share-btn{width:42px;height:42px}}';
+document.head.appendChild(css);
+var toast=document.createElement('div');toast.id='cx-toast';toast.setAttribute('role','status');toast.setAttribute('aria-live','polite');document.body.appendChild(toast);
+var toastTimer=null;
+function showToast(msg){toast.textContent=msg;toast.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(function(){toast.style.display='none';},4200);}
+window.cxToast=showToast;
+function copyLink(doneMsg){
+ function fallback(){var ta=document.createElement('textarea');ta.value=pageUrl;ta.style.position='fixed';ta.style.opacity='0';document.body.appendChild(ta);ta.select();try{document.execCommand('copy');showToast(doneMsg||'Link copied — share it anywhere.');}catch(e){showToast('Copy this link: '+pageUrl);}ta.remove();}
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(pageUrl).then(function(){showToast(doneMsg||'Link copied — share it anywhere.');}).catch(fallback);}else fallback();
+}
+var bar=document.createElement('nav');bar.id='cx-sharebar';bar.setAttribute('aria-label','Share this page');
+bar.innerHTML='<span class="cx-share-label">Share</span>'
++'<a class="cx-share-btn cx-wa" target="_blank" rel="noopener" aria-label="Share on WhatsApp" title="Share on WhatsApp" href="https://wa.me/?text='+encodeURIComponent(shareText)+'">&#128172;</a>'
++'<a class="cx-share-btn cx-fb" target="_blank" rel="noopener" aria-label="Share on Facebook" title="Share on Facebook" href="https://www.facebook.com/sharer/sharer.php?u='+encodeURIComponent(pageUrl)+'">f</a>'
++'<button type="button" class="cx-share-btn cx-ig" id="cx-share-ig" aria-label="Share on Instagram" title="Instagram has no direct web share link: this copies the page link and opens Instagram so you can paste it">&#128247;</button>'
++'<button type="button" class="cx-share-btn cx-copy" id="cx-share-copy" aria-label="Copy link" title="Copy link">&#128279;</button>'
++(navigator.share?'<button type="button" class="cx-share-btn cx-native" id="cx-share-native" aria-label="Share using your device" title="Share using your device">&#8599;</button>':'');
+document.body.appendChild(bar);
+document.getElementById('cx-share-copy').addEventListener('click',function(){copyLink();});
+document.getElementById('cx-share-ig').addEventListener('click',function(){
+ copyLink('Link copied — paste it in Instagram (Instagram has no direct web share link).');
+ window.open('https://www.instagram.com/','_blank','noopener');
+});
+var nativeBtn=document.getElementById('cx-share-native');
+if(nativeBtn)nativeBtn.addEventListener('click',function(){
+ navigator.share({title:pageTitle,text:pageTitle,url:pageUrl}).catch(function(err){if(err&&err.name!=='AbortError')copyLink();});
+});
+function scrollToWorkspace(){
+ var ws=document.getElementById('canops-workspace')||document.querySelector('main')||document.body;
+ ws.scrollIntoView({behavior:'smooth',block:'start'});
+}
+document.querySelectorAll('a[target="_blank"]').forEach(function(a){a.rel='noopener';});
+document.querySelectorAll('img').forEach(function(img){img.addEventListener('error',function(){img.style.display='none';});});
+document.addEventListener('click',function(e){
+ var a=e.target.closest?e.target.closest('a'):null;
+ if(a){
+  var href=(a.getAttribute('href')||'').trim();
+  if(href==='#'||href===''||href.toLowerCase().indexOf('javascript:')===0){
+   e.preventDefault();scrollToWorkspace();showToast('Opened the live workspace for this page.');return;
+  }
+  if(href.charAt(0)==='#'&&href.length>1&&!document.querySelector(href)){
+   e.preventDefault();scrollToWorkspace();showToast('That section is in the live workspace below.');return;
+  }
+ }
+ var b=e.target.closest?e.target.closest('button'):null;
+ if(!b||b.disabled)return;
+ var label=(b.textContent||'').trim().toLowerCase();
+ if(/^(menu|☰|≡)$/.test(label)||b.getAttribute('aria-label')==='Menu'){
+  var nav=document.querySelector('nav:not(#cx-sharebar),aside');
+  if(nav){var hidden=nav.style.display==='none';nav.style.display=hidden?'':'none';b.setAttribute('aria-expanded',String(hidden));showToast(hidden?'Menu opened.':'Menu closed.');}
+  return;
+ }
+ if(/share/.test(label)&&!b.closest('#cx-sharebar')&&!b.id){
+  if(navigator.share){navigator.share({title:pageTitle,text:pageTitle,url:pageUrl}).catch(function(){});}
+  else copyLink();
+  return;
+ }
+ if(/copy link/.test(label)&&!b.closest('#cx-sharebar')){copyLink();return;}
+ if(/^(get started|learn more|explore|view demo|try now|start now|open workspace|go to dashboard)$/.test(label)){
+  setTimeout(function(){var ws=document.getElementById('canops-workspace');if(ws&&window.scrollY<40)scrollToWorkspace();},350);
+ }
+},false);
+})();
