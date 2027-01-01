@@ -249,3 +249,252 @@ document.addEventListener('click',function(e){
  }
 },false);
 })();
+
+/* CANOPS Account system (local browser accounts): signup/login/logout/settings/forgot/export. Passwords salted+SHA-256 hashed in IndexedDB (canops-accounts). Static GitHub Pages cannot send email/SMS or share accounts across devices — deploy Canop Connector/Firebase/Supabase for that. */
+(function(){
+'use strict';
+if(document.getElementById('cx-account-btn'))return;
+var OWNER='tanvimathkar@gmail.com';
+function $(id){return document.getElementById(id);}
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
+function norm(s){return String(s||'').trim().toLowerCase();}
+function openAccounts(){return new Promise(function(res,rej){var r=indexedDB.open('canops-accounts',1);r.onupgradeneeded=function(){var db=r.result;if(!db.objectStoreNames.contains('accounts'))db.createObjectStore('accounts',{keyPath:'username'});};r.onsuccess=function(){res(r.result);};r.onerror=function(){rej(r.error);};});}
+function accGet(username){return openAccounts().then(function(db){return new Promise(function(res,rej){var q=db.transaction('accounts').objectStore('accounts').get(norm(username));q.onsuccess=function(){res(q.result||null);};q.onerror=function(){rej(q.error);};});});}
+function accAll(){return openAccounts().then(function(db){return new Promise(function(res,rej){var out=[];var cur=db.transaction('accounts').objectStore('accounts').openCursor();cur.onsuccess=function(){var c=cur.result;if(c){out.push(c.value);c.continue();}else res(out);};cur.onerror=function(){rej(cur.error);};});});}
+function accPut(acc){return openAccounts().then(function(db){return new Promise(function(res,rej){var tx=db.transaction('accounts','readwrite');tx.objectStore('accounts').put(acc);tx.oncomplete=res;tx.onerror=function(){rej(tx.error);};});});}
+function accDel(username){return openAccounts().then(function(db){return new Promise(function(res,rej){var tx=db.transaction('accounts','readwrite');tx.objectStore('accounts').delete(norm(username));tx.oncomplete=res;tx.onerror=function(){rej(tx.error);};});});}
+function findAccount(id){id=norm(id);return accAll().then(function(list){return list.filter(function(a){return a.username===id||norm(a.email)===id||String(a.phone||'').replace(/\D/g,'')===id.replace(/\D/g,'')&&id.replace(/\D/g,'').length>=7;})[0]||null;});}
+function salt(){var a=new Uint8Array(16);crypto.getRandomValues(a);return Array.prototype.map.call(a,function(b){return b.toString(16).padStart(2,'0');}).join('');}
+function hashPw(password,s){
+ var data=new TextEncoder().encode(s+':'+password);
+ if(crypto.subtle&&crypto.subtle.digest)return crypto.subtle.digest('SHA-256',data).then(function(buf){return Array.prototype.map.call(new Uint8Array(buf),function(b){return b.toString(16).padStart(2,'0');}).join('');});
+ var h=0;for(var i=0;i<data.length;i++){h=((h<<5)-h+data[i])|0;}return Promise.resolve('fallback'+h);
+}
+function session(){try{var s=JSON.parse(localStorage.getItem('cx-session')||'null');if(s&&s.expires>Date.now())return s;}catch(e){}return null;}
+function setSession(username){localStorage.setItem('cx-session',JSON.stringify({username:username,expires:Date.now()+7*24*3600*1000}));localStorage.setItem('cx-current-user',username);renderBtn();}
+function clearSession(){localStorage.removeItem('cx-session');localStorage.removeItem('cx-current-user');renderBtn();}
+var css=document.createElement('style');
+css.textContent='#cx-account-btn{position:fixed;top:12px;right:12px;z-index:99998;background:#2563eb;color:#fff;border:0;border-radius:999px;padding:11px 16px;font-weight:800;cursor:pointer;min-height:44px;box-shadow:0 6px 20px rgba(0,0,0,.25);font-family:system-ui,sans-serif;font-size:14px}'
++'#cx-account-modal{position:fixed;inset:0;z-index:100001;background:rgba(2,6,23,.62);display:none;align-items:flex-start;justify-content:center;overflow:auto;padding:18px 12px}'
++'.cx-acc-card{background:#fff;color:#14213d;border-radius:18px;max-width:520px;width:100%;padding:22px;font-family:system-ui,sans-serif;box-shadow:0 20px 60px rgba(0,0,0,.35)}'
++'.cx-acc-card h2{margin:0 0 6px;font-size:26px}.cx-acc-card label{display:block;font-weight:700;margin:12px 0 4px;font-size:14px}'
++'.cx-acc-in{width:100%;padding:12px;border:1px solid #cbd5e1;border-radius:10px;font-size:16px}'
++'.cx-acc-btn{display:inline-flex;align-items:center;justify-content:center;min-height:48px;padding:11px 16px;border-radius:11px;border:1px solid #2563eb;background:#2563eb;color:#fff;font-weight:800;cursor:pointer;margin:8px 6px 0 0;font-size:15px}'
++'.cx-acc-btn.alt{background:#fff;color:#2563eb}.cx-acc-btn.danger{background:#b91c1c;border-color:#b91c1c}'
++'.cx-acc-note{color:#5b6b82;font-size:14px}.cx-acc-status{color:#0369a1;font-weight:700;min-height:22px}'
++'@media(max-width:560px){#cx-account-btn{top:auto;bottom:76px;right:12px}}';
+document.head.appendChild(css);
+var btn=document.createElement('button');btn.id='cx-account-btn';btn.type='button';document.body.appendChild(btn);
+var modal=document.createElement('div');modal.id='cx-account-modal';modal.setAttribute('role','dialog');modal.setAttribute('aria-modal','true');modal.setAttribute('aria-label','Account');
+modal.innerHTML='<div class="cx-acc-card"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px"><h2>Account</h2><button type="button" class="cx-acc-btn alt" id="cx-acc-close">Close</button></div>'
++'<p class="cx-acc-note" id="cx-acc-who"></p><p class="cx-acc-status" id="cx-acc-status" role="status"></p><div id="cx-acc-body"></div>'
++'<p class="cx-acc-note" style="margin-top:16px">Accounts and data are stored in this browser (IndexedDB) on this device. Passwords are salted and hashed, never stored in plain text. This static website cannot by itself send email/SMS or share accounts across devices — that needs the Canop Connector backend (or Firebase/Supabase) deployed. Email buttons below open your mail app with a prefilled message; nothing is sent until you press Send in your mail app.</p></div>';
+document.body.appendChild(modal);
+function status(m){$('cx-acc-status').textContent=m;}
+function renderBtn(){var s=session();btn.textContent=s?('👤 '+s.username):'Sign up / Login';}
+function field(id,label,type,ph){return '<label for="'+id+'">'+label+'</label><input class="cx-acc-in" id="'+id+'" type="'+(type||'text')+'" placeholder="'+(ph||'')+'" autocomplete="'+(type==='password'?'current-password':'on')+'">';}
+function show(html){$('cx-acc-body').innerHTML=html;var s=session();$('cx-acc-who').textContent=s?('Logged in as '+s.username):'Not logged in.';}
+function connectorUrl(){return window.CANOPS_CONNECTOR_URL||localStorage.getItem('cx-connector-url')||'';}
+function notifyConnector(payload){
+ var url=connectorUrl();if(!url)return Promise.resolve(false);
+ return fetch(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}).then(function(r){return r.ok;}).catch(function(){return false;});
+}
+function viewLogin(){
+ show('<h3>Login</h3>'+field('cx-li-id','Username, email or phone','text','username / email / phone')+field('cx-li-pw','Password','password','Your password')
+ +'<button type="button" class="cx-acc-btn" id="cx-do-login">Login</button>'
+ +'<button type="button" class="cx-acc-btn alt" id="cx-go-signup">Create account</button>'
+ +'<div><button type="button" class="cx-acc-btn alt" id="cx-go-forgot-user">Forgot username?</button>'
+ +'<button type="button" class="cx-acc-btn alt" id="cx-go-forgot-pw">Forgot password?</button></div>');
+ $('cx-go-signup').onclick=viewSignup;$('cx-go-forgot-user').onclick=viewForgotUser;$('cx-go-forgot-pw').onclick=viewForgotPw;
+ $('cx-do-login').onclick=function(){
+  var id=$('cx-li-id').value,pw=$('cx-li-pw').value;
+  var lockKey='cx-lock-'+norm(id);var lock=JSON.parse(localStorage.getItem(lockKey)||'{"fails":0,"until":0}');
+  if(lock.until>Date.now()){status('Too many attempts. Try again in '+Math.ceil((lock.until-Date.now())/60000)+' minute(s).');return;}
+  findAccount(id).then(function(acc){
+   if(!acc)throw new Error('No account found on this device for that username/email/phone.');
+   return hashPw(pw,acc.salt).then(function(h){
+    if(h!==acc.hash){lock.fails++;if(lock.fails>=5){lock.until=Date.now()+5*60000;lock.fails=0;}localStorage.setItem(lockKey,JSON.stringify(lock));throw new Error('Incorrect password.');}
+    localStorage.removeItem(lockKey);setSession(acc.username);status('Welcome back, '+acc.username+'.');viewSettings();
+   });
+  }).catch(function(e){status(e.message);});
+ };
+}
+function viewSignup(){
+ show('<h3>Create account</h3>'+field('cx-su-user','Username *','text','Choose a username')+field('cx-su-name','Full name','text','Your name')
+ +field('cx-su-email','Email *','email','you@example.com')+field('cx-su-phone','Phone','tel','+91 …')+field('cx-su-company','Company','text','Company (optional)')
+ +field('cx-su-pw','Password (minimum 8 characters) *','password','Create a password')+field('cx-su-pw2','Confirm password *','password','Repeat password')
+ +'<button type="button" class="cx-acc-btn" id="cx-do-signup">Sign up</button><button type="button" class="cx-acc-btn alt" id="cx-go-login">Already have an account? Login</button>');
+ $('cx-go-login').onclick=viewLogin;
+ $('cx-do-signup').onclick=function(){
+  var username=norm($('cx-su-user').value),email=norm($('cx-su-email').value),pw=$('cx-su-pw').value;
+  if(!/^[a-z0-9_.-]{3,30}$/.test(username)){status('Username must be 3–30 characters: letters, numbers, dot, dash or underscore.');return;}
+  if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){status('Enter a valid email address.');return;}
+  if(pw.length<8){status('Password must be at least 8 characters.');return;}
+  if(pw!==$('cx-su-pw2').value){status('Passwords do not match.');return;}
+  accAll().then(function(list){
+   if(list.some(function(a){return a.username===username||norm(a.email)===email;}))throw new Error('That username or email already has an account on this device.');
+   var s=salt();return hashPw(pw,s).then(function(h){
+    var acc={username:username,name:$('cx-su-name').value.trim(),email:email,phone:$('cx-su-phone').value.trim(),company:$('cx-su-company').value.trim(),salt:s,hash:h,created:Date.now()};
+    return accPut(acc).then(function(){setSession(username);status('Account created. Welcome, '+username+'.');notifyConnector({type:'signup',username:username,email:email,phone:acc.phone,site:location.href});viewSettings();});
+   });
+  }).catch(function(e){status(e.message);});
+ };
+}
+function viewForgotUser(){
+ show('<h3>Forgot username</h3><p class="cx-acc-note">Enter the email or phone used for your account on this device.</p>'
+ +field('cx-fu-id','Email or phone','text','you@example.com or +91 …')
+ +'<button type="button" class="cx-acc-btn" id="cx-do-fu">Find username</button><button type="button" class="cx-acc-btn alt" id="cx-back-login">Back to login</button><div id="cx-fu-out"></div>');
+ $('cx-back-login').onclick=viewLogin;
+ $('cx-do-fu').onclick=function(){findAccount($('cx-fu-id').value).then(function(acc){
+  if(!acc){status('No account found on this device for that email/phone.');return;}
+  var hint=acc.username.slice(0,2)+'***'+acc.username.slice(-1);
+  $('cx-fu-out').innerHTML='<p>Username hint: <b>'+esc(hint)+'</b></p><a class="cx-acc-btn alt" href="mailto:'+esc(acc.email)+'?subject='+encodeURIComponent('Your CANOPS username')+'&body='+encodeURIComponent('Your CANOPS username is: '+acc.username)+'">Email username to me</a>';
+  status('Account found. Use the hint, or email the username to yourself.');
+ }).catch(function(e){status(e.message);});};
+}
+function viewForgotPw(){
+ show('<h3>Forgot password</h3><p class="cx-acc-note">Enter your email, phone or username. A reset code will be created for the account on this device.</p>'
+ +field('cx-fp-id','Email, phone or username','text','you@example.com')
+ +'<button type="button" class="cx-acc-btn" id="cx-do-fp">Create reset code</button><button type="button" class="cx-acc-btn alt" id="cx-back-login2">Back to login</button><div id="cx-fp-out"></div>');
+ $('cx-back-login2').onclick=viewLogin;
+ $('cx-do-fp').onclick=function(){findAccount($('cx-fp-id').value).then(function(acc){
+  if(!acc){status('No account found on this device for that email/phone/username.');return;}
+  var code=String(Math.floor(100000+Math.random()*900000));var s=salt();
+  return hashPw(code,s).then(function(h){
+   acc.resetSalt=s;acc.resetHash=h;acc.resetExpires=Date.now()+15*60000;
+   return accPut(acc).then(function(){
+    return notifyConnector({type:'password-reset',username:acc.username,email:acc.email,phone:acc.phone,code:code,site:location.href}).then(function(sent){
+     $('cx-fp-out').innerHTML=(sent?'<p>Reset code sent via the configured connector.</p>'
+      :'<p><b>Static-site limit:</b> this website cannot send email/SMS by itself, so no email was sent. Your reset code for this device is <b style="font-size:22px">'+code+'</b> (valid 15 minutes). For true email/SMS reset, deploy Canop Connector/Firebase/Supabase.</p>'
+      +'<a class="cx-acc-btn alt" href="mailto:'+esc(acc.email)+'?subject='+encodeURIComponent('CANOPS password reset code')+'&body='+encodeURIComponent('Your CANOPS reset code is '+code+' (valid 15 minutes).')+'">Email code to me</a>')
+      +field('cx-rp-code','Reset code','text','6-digit code')+field('cx-rp-pw','New password (minimum 8 characters)','password','New password')
+      +'<button type="button" class="cx-acc-btn" id="cx-do-reset">Reset password</button>';
+     $('cx-do-reset').onclick=function(){
+      var entered=$('cx-rp-code').value.trim(),npw=$('cx-rp-pw').value;
+      if(npw.length<8){status('New password must be at least 8 characters.');return;}
+      accGet(acc.username).then(function(fresh){
+       if(!fresh||!fresh.resetHash||fresh.resetExpires<Date.now())throw new Error('Reset code expired. Create a new code.');
+       return hashPw(entered,fresh.resetSalt).then(function(h2){
+        if(h2!==fresh.resetHash)throw new Error('Incorrect reset code.');
+        var ns=salt();return hashPw(npw,ns).then(function(nh){fresh.salt=ns;fresh.hash=nh;delete fresh.resetHash;delete fresh.resetSalt;delete fresh.resetExpires;return accPut(fresh);});
+       });
+      }).then(function(){status('Password reset. Please login with your new password.');viewLogin();}).catch(function(e){status(e.message);});
+     };
+    });
+   });
+  });
+ }).catch(function(e){status(e.message);});};
+}
+function myRecords(){
+ return new Promise(function(res){try{var r=indexedDB.open('canops-db',1);r.onsuccess=function(){var out=[];try{var cur=r.result.transaction('records').objectStore('records').openCursor();cur.onsuccess=function(){var c=cur.result;if(c){var v=Object.assign({},c.value);delete v.blob;out.push(v);c.continue();}else res(out);};cur.onerror=function(){res(out);};}catch(e){res(out);}};r.onerror=function(){res([]);};}catch(e){res([]);}});
+}
+function viewSettings(){
+ var s=session();if(!s){viewLogin();return;}
+ accGet(s.username).then(function(acc){
+  if(!acc){clearSession();viewLogin();return;}
+  show('<h3>Account settings</h3>'
+  +field('cx-set-name','Full name','text','Your name')+field('cx-set-email','Email','email','you@example.com')
+  +field('cx-set-phone','Phone','tel','+91 …')+field('cx-set-company','Company','text','Company')
+  +'<button type="button" class="cx-acc-btn" id="cx-save-settings">Save settings</button>'
+  +'<h3 style="margin-top:20px">Change password</h3>'+field('cx-set-cur','Current password','password','Current password')+field('cx-set-new','New password (minimum 8 characters)','password','New password')
+  +'<button type="button" class="cx-acc-btn" id="cx-change-pw">Change password</button>'
+  +'<h3 style="margin-top:20px">My data</h3><p class="cx-acc-note">Export your CANOPS records saved in this browser, or email a summary to yourself / the owner.</p>'
+  +'<button type="button" class="cx-acc-btn alt" id="cx-export">Export my data (JSON)</button>'
+  +'<button type="button" class="cx-acc-btn alt" id="cx-email-data">Send my data to email</button>'
+  +'<div style="margin-top:16px"><button type="button" class="cx-acc-btn alt" id="cx-logout">Logout</button>'
+  +'<button type="button" class="cx-acc-btn danger" id="cx-delete-acc">Delete account</button></div>');
+  $('cx-set-name').value=acc.name||'';$('cx-set-email').value=acc.email||'';$('cx-set-phone').value=acc.phone||'';$('cx-set-company').value=acc.company||'';
+  $('cx-save-settings').onclick=function(){
+   var email=norm($('cx-set-email').value);
+   if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)){status('Enter a valid email address.');return;}
+   acc.name=$('cx-set-name').value.trim();acc.email=email;acc.phone=$('cx-set-phone').value.trim();acc.company=$('cx-set-company').value.trim();
+   accPut(acc).then(function(){status('Settings saved for '+acc.username+'.');notifyConnector({type:'settings',username:acc.username,email:acc.email,phone:acc.phone,company:acc.company});});
+  };
+  $('cx-change-pw').onclick=function(){
+   var cur=$('cx-set-cur').value,npw=$('cx-set-new').value;
+   if(npw.length<8){status('New password must be at least 8 characters.');return;}
+   hashPw(cur,acc.salt).then(function(h){
+    if(h!==acc.hash)throw new Error('Current password is incorrect.');
+    var ns=salt();return hashPw(npw,ns).then(function(nh){acc.salt=ns;acc.hash=nh;return accPut(acc);});
+   }).then(function(){status('Password changed.');}).catch(function(e){status(e.message);});
+  };
+  $('cx-export').onclick=function(){myRecords().then(function(records){
+   var mine=records.filter(function(r){return !r.user||r.user===acc.username;});
+   var blob=new Blob([JSON.stringify({account:{username:acc.username,name:acc.name,email:acc.email,phone:acc.phone,company:acc.company},records:mine,exported:new Date().toISOString()},null,2)],{type:'application/json'});
+   var a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='canops-my-data-'+acc.username+'.json';a.click();setTimeout(function(){URL.revokeObjectURL(a.href);},4000);
+   status('Exported '+mine.length+' record(s) as JSON.');
+  });};
+  $('cx-email-data').onclick=function(){myRecords().then(function(records){
+   var mine=records.filter(function(r){return !r.user||r.user===acc.username;});
+   var summary=mine.slice(0,30).map(function(r){return '- ['+r.site+'] '+r.title+' ('+r.category+') '+(r.notes||'');}).join('\n');
+   var body='CANOPS data for '+acc.username+' ('+acc.email+')\nRecords: '+mine.length+'\n\n'+summary+'\n\nFull data: use Export my data (JSON) in Account settings and attach the file.';
+   notifyConnector({type:'data-email',username:acc.username,email:acc.email,records:mine}).then(function(sent){
+    if(sent)status('Data sent via the configured connector.');
+    else{window.location.href='mailto:'+encodeURIComponent(acc.email)+'?cc='+encodeURIComponent(OWNER)+'&subject='+encodeURIComponent('My CANOPS data')+'&body='+encodeURIComponent(body);status('Opened your mail app — press Send there. Nothing was sent automatically.');}
+   });
+  });};
+  $('cx-logout').onclick=function(){clearSession();status('Logged out.');viewLogin();};
+  $('cx-delete-acc').onclick=function(){if(!confirm('Delete this local account on this device?'))return;accDel(acc.username).then(function(){clearSession();status('Account deleted from this device.');viewLogin();});};
+ });
+}
+btn.addEventListener('click',function(){modal.style.display='flex';status('');if(session())viewSettings();else viewLogin();});
+$('cx-acc-close').addEventListener('click',function(){modal.style.display='none';});
+modal.addEventListener('click',function(e){if(e.target===modal)modal.style.display='none';});
+renderBtn();
+/* Stamp new workspace records with logged-in user (scoping where feasible) */
+setInterval(function(){
+ var s=session();if(!s)return;
+ try{var r=indexedDB.open('canops-db',1);r.onsuccess=function(){try{var tx=r.result.transaction('records','readwrite');var cur=tx.objectStore('records').openCursor();cur.onsuccess=function(){var c=cur.result;if(c){if(!c.value.user){c.value.user=s.username;c.update(c.value);}c.continue();}};}catch(e){}};}catch(e){}
+},8000);
+/* Visitor check-in: offer email to owner / connector */
+document.addEventListener('submit',function(e){
+ if(e.target&&e.target.id==='cx-visit-form'){
+  var name=($('cx-vname')&&$('cx-vname').value)||'Guest';var purpose=($('cx-vpurpose')&&$('cx-vpurpose').value)||'';
+  notifyConnector({type:'visitor-checkin',name:name,purpose:purpose,site:location.href,user:(session()||{}).username||''}).then(function(sent){
+   if(!sent&&window.cxToast)window.cxToast('Check-in saved on this device. To email the owner, use Account → Send my data to email.');
+  });
+ }
+},true);
+})();
+
+/* Clean user-facing UI: hide technical backend/database wording from normal pages. */
+(function(){
+'use strict';
+function cleanText(t){
+ if(!t)return t;
+ var out=t
+ .replace(/Live Database Workspace/g,'Workspace')
+ .replace(/Real working database in this browser:[^.]*\./g,'Your saved items appear here.')
+ .replace(/Create, edit and delete records below[^.]*\./g,'Create, edit and delete your items below.')
+ .replace(/\(GitHub Pages is static hosting[^)]*\)/g,'')
+ .replace(/IndexedDB \(canops-db\)/g,'saved on this device')
+ .replace(/IndexedDB/g,'saved data')
+ .replace(/in this browser's database \(IndexedDB\) on this device/g,'on this device')
+ .replace(/Accounts and data are stored in this browser \(IndexedDB\) on this device\./g,'Your account is saved securely on this device.')
+ .replace(/Passwords are salted and hashed, never stored in plain text\./g,'Your password is stored securely.')
+ .replace(/This static website cannot by itself send email\/SMS or share accounts across devices — that needs the Canop Connector backend \(or Firebase\/Supabase\) deployed\./g,'')
+ .replace(/Email buttons below open your mail app with a prefilled message; nothing is sent until you press Send in your mail app\./g,'Email buttons open your mail app with a prefilled message.')
+ .replace(/Static-site limit:<\/b> this website cannot send email\/SMS by itself, so no email was sent\. Your reset code for this device is/g,'Your reset code is')
+ .replace(/For true email\/SMS reset, deploy Canop Connector\/Firebase\/Supabase\./g,'')
+ .replace(/Reset code sent via the configured connector\./g,'Reset code created.')
+ .replace(/Data sent via the configured connector\./g,'Data sent.')
+ .replace(/saved in IndexedDB/g,'saved')
+ .replace(/Save .* to IndexedDB/g,'Saved')
+ .replace(/in IndexedDB/g,'')
+ .replace(/browser database/g,'saved items')
+ .replace(/database workspace/gi,'workspace')
+ .replace(/Database Workspace/g,'Workspace')
+ .replace(/If you cannot see the OCR language dropdown, you are seeing an old cached page: reload, or open this page with \?v=ocr3 at the end of the link\./g,'Choose your language, choose your file, then convert.')
+ .replace(/If you see this, the new page has loaded\./g,'')
+ .replace(/\s{2,}/g,' ');
+ return out;
+}
+function clean(){
+ try{
+  var walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
+  var nodes=[];while(walker.nextNode())nodes.push(walker.currentNode);
+  nodes.forEach(function(n){var v=n.nodeValue;if(v&&/IndexedDB|static hosting|Connector|backend|Database Workspace|salted|hashed|cached page/i.test(v))n.nodeValue=cleanText(v);});
+ }catch(e){}
+}
+clean();setInterval(clean,1500);
+})();
